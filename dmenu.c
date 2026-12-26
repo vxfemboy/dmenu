@@ -1,5 +1,6 @@
 /* See LICENSE file for copyright and license details. */
 #include <ctype.h>
+#include <limits.h>
 #include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -108,14 +109,46 @@ cleanup(void)
 	XCloseDisplay(dpy);
 }
 
+static char initials[UCHAR_MAX + 1][3];
+
+static void
+initcase(void)
+{
+	int i;
+	char *set;
+
+	memset(initials, 0, sizeof initials);
+	for (i = 1; i <= UCHAR_MAX; i++) {
+		set = initials[tolower(i)];
+		if (!set[0])
+			set[0] = (char)i;
+		else if (!set[1])
+			set[1] = (char)i;
+		else
+			set[2] = (char)i; /* More than two equivalents: scan normally. */
+	}
+}
+
 static char *
 cistrstr(const char *s, const char *sub)
 {
-	size_t len;
+	const char *set;
+	size_t len = strlen(sub);
 
-	for (len = strlen(sub); *s; s++)
+	if (!*s)
+		return NULL;
+	if (!strncasecmp(s, sub, len))
+		return (char *)s;
+
+	set = initials[tolower((unsigned char)*sub)];
+	if (len == 1 && !set[2])
+		return strpbrk(s + 1, set);
+	while (*++s) {
+		if (!set[2] && !(s = strpbrk(s, set)))
+			break;
 		if (!strncasecmp(s, sub, len))
 			return (char *)s;
+	}
 	return NULL;
 }
 
@@ -263,9 +296,9 @@ match(void)
 	static char **tokv = NULL;
 	static int tokn = 0;
 
-	char buf[sizeof text], *s;
+	char buf[sizeof text], *s, *first;
 	int i, tokc = 0;
-	size_t len, textsize;
+	size_t textsize;
 	struct item *item, *lprefix, *lsubstr, *prefixend, *substrend;
 
 	strcpy(buf, text);
@@ -273,20 +306,26 @@ match(void)
 	for (s = strtok(buf, " "); s; tokv[tokc - 1] = s, s = strtok(NULL, " "))
 		if (++tokc > tokn && !(tokv = realloc(tokv, ++tokn * sizeof *tokv)))
 			die("cannot realloc %u bytes:", tokn * sizeof *tokv);
-	len = tokc ? strlen(tokv[0]) : 0;
 
 	matches = lprefix = lsubstr = matchend = prefixend = substrend = NULL;
 	textsize = strlen(text) + 1;
 	for (item = items; item && item->text; item++) {
-		for (i = 0; i < tokc; i++)
+		if (!tokc) {
+			appenditem(item, &matches, &matchend);
+			continue;
+		}
+		first = fstrstr(item->text, tokv[0]);
+		if (!first)
+			continue;
+		for (i = 1; i < tokc; i++)
 			if (!fstrstr(item->text, tokv[i]))
 				break;
 		if (i != tokc) /* not all tokens match */
 			continue;
 		/* exact matches go first, then prefixes, then substrings */
-		if (!tokc || !fstrncmp(text, item->text, textsize))
+		if (!fstrncmp(text, item->text, textsize))
 			appenditem(item, &matches, &matchend);
-		else if (!fstrncmp(tokv[0], item->text, len))
+		else if (first == item->text)
 			appenditem(item, &lprefix, &prefixend);
 		else
 			appenditem(item, &lsubstr, &substrend);
@@ -838,6 +877,7 @@ main(int argc, char *argv[])
 
 	if (!setlocale(LC_CTYPE, "") || !XSupportsLocale())
 		fputs("warning: no locale support\n", stderr);
+	initcase();
 	if (!(dpy = XOpenDisplay(NULL)))
 		die("cannot open display");
 	screen = DefaultScreen(dpy);
