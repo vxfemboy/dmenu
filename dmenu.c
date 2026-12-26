@@ -114,18 +114,16 @@ static char initials[UCHAR_MAX + 1][3];
 static void
 initcase(void)
 {
+	const char *locale = setlocale(LC_CTYPE, NULL);
 	int i;
-	char *set;
 
+	/* Only the POSIX locale guarantees bytewise folding in strncasecmp. */
 	memset(initials, 0, sizeof initials);
+	if (!locale || (strcmp(locale, "C") && strcmp(locale, "POSIX")))
+		return;
 	for (i = 1; i <= UCHAR_MAX; i++) {
-		set = initials[tolower(i)];
-		if (!set[0])
-			set[0] = (char)i;
-		else if (!set[1])
-			set[1] = (char)i;
-		else
-			set[2] = (char)i; /* More than two equivalents: scan normally. */
+		initials[i][0] = tolower(i);
+		initials[i][1] = toupper(i);
 	}
 }
 
@@ -140,11 +138,11 @@ cistrstr(const char *s, const char *sub)
 	if (!strncasecmp(s, sub, len))
 		return (char *)s;
 
-	set = initials[tolower((unsigned char)*sub)];
-	if (len == 1 && !set[2])
+	set = initials[(unsigned char)*sub];
+	if (len == 1 && *set)
 		return strpbrk(s + 1, set);
 	while (*++s) {
-		if (!set[2] && !(s = strpbrk(s, set)))
+		if (*set && !(s = strpbrk(s, set)))
 			break;
 		if (!strncasecmp(s, sub, len))
 			return (char *)s;
